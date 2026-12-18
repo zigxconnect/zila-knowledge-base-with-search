@@ -2,10 +2,12 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.api import digests, documents, search
 from app.config import settings
 from app.core import vectorstore
+from app.core.status import r
 
 
 @asynccontextmanager
@@ -24,7 +26,10 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Zigex Internship RAG + Opportunity Digest", lifespan=lifespan)
+app = FastAPI(title="Zigex Internship RAG + Opportunity Digest", lifespan=lifespan,
+              docs_url="/docs" if settings.enable_docs else None,
+              redoc_url=None,
+              openapi_url="/openapi.json" if settings.enable_docs else None)
 app.include_router(documents.router)
 app.include_router(search.router)
 app.include_router(digests.router)
@@ -33,3 +38,24 @@ app.include_router(digests.router)
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/health/ready")
+def ready():
+    """Checks Redis and Qdrant too. Never calls Gemini or Tavily, so it costs no quota."""
+    checks = {}
+    for name, check in (("redis", r.ping), ("qdrant", vectorstore.client.get_collections)):
+        try:
+            check()
+            checks[name] = "ok"
+        except Exception:                       # noqa: BLE001
+            checks[name] = "error"
+    ok = all(v == "ok" for v in checks.values())
+    return JSONResponse(checks, status_code=200 if ok else 503)
+
+
+if settings.enable_docs:
+    @app.get("/", include_in_schema=False)
+    @app.get("/api-docs", include_in_schema=False)
+    def docs_shortcut():
+        return RedirectResponse("/docs")

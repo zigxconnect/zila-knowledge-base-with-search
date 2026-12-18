@@ -24,20 +24,39 @@ services:
 
   worker:
     image: rag-ingest:latest          # same image as api, so it's built once
-    command: celery -A app.worker.celery_app.celery worker --loglevel=info --concurrency=2
+    command: celery -A app.worker.celery_app.celery worker --loglevel=info --concurrency=2 -Q celery
     env_file: .env
     environment: *env
     volumes: [uploads:/data/uploads]
     depends_on: [api, redis, qdrant]
     restart: unless-stopped
 
+  # Weekly digest and per-student picks (separate queue so they never hold up uploads)
+  digest-worker:
+    image: rag-ingest:latest
+    command: celery -A app.worker.celery_app.celery worker --loglevel=info --concurrency=2 -Q digest -n digest@%h
+    env_file: .env
+    environment: *env
+    depends_on: [api, redis]
+    restart: unless-stopped
+
+  # The weekly cron. Run exactly ONE beat; never scale this service.
+  beat:
+    image: rag-ingest:latest
+    command: celery -A app.worker.celery_app.celery beat --loglevel=info --schedule /tmp/celerybeat-schedule
+    env_file: .env
+    environment: *env
+    depends_on: [api, redis]
+    restart: unless-stopped
+
   redis:
-    image: redis:7-alpine
+    image: redis:7.4-alpine
+    command: redis-server --appendonly yes
     volumes: [redisdata:/data]
     restart: unless-stopped
 
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.19.2
     ports: ["6333:6333"]
     volumes: [qdrantdata:/qdrant/storage]
     restart: unless-stopped

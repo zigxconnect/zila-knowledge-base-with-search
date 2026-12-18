@@ -2,11 +2,11 @@ import shutil
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 
 from app.config import settings
 from app.core import vectorstore
-from app.core.status import get_status, reset_status, set_status
+from app.core.status import forget_document, get_status, list_documents, register_document, reset_status, set_status
 from app.security import require_api_key
 from app.worker.tasks import ingest_document
 
@@ -49,9 +49,17 @@ async def upload(
     reset_status(doc_id)
     set_status(doc_id, state="queued", department=department,
                cohort_id=cohort_id, filename=filename)
+    register_document(doc_id, cohort_id, title or Path(filename).stem)
     ingest_document.delay(doc_id, str(dest), department, cohort_id,
                           title or filename, filename, chunk_size, chunk_overlap)
     return {"document_id": doc_id, "status": "queued"}
+
+
+@router.get("")
+def list_cohort_documents(cohort_id: str = Query(...), department: str | None = Query(None)):
+    """A posting's documents (cohort_id = internship or program id), newest first."""
+    dept = department.lower().strip() if department else None
+    return {"documents": list_documents(cohort_id, dept)}
 
 
 @router.get("/{doc_id}")
@@ -66,4 +74,5 @@ def status(doc_id: str):
 def delete(doc_id: str):
     vectorstore.delete_document(doc_id)
     shutil.rmtree(Path(settings.upload_dir) / doc_id, ignore_errors=True)
+    forget_document(doc_id)
     return {"deleted": doc_id}

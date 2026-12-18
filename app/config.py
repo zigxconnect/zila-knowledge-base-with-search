@@ -5,6 +5,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     api_key: str = "change-me"
+    api_keys: str = ""                         # extra accepted keys, comma-separated (key rotation)
     gemini_api_key: str = ""
 
     redis_url: str = "redis://localhost:6379/0"
@@ -29,6 +30,9 @@ class Settings(BaseSettings):
 
     digest_timezone: str = "Africa/Douala"
     digest_home_country: str = "Cameroon"     # local first: student's city, then this country, then Africa/online
+    # False = beat runs but never starts the weekly job. It needs paid Gemini/Tavily limits:
+    # one run uses about 2 LLM calls and 6 searches per segment, from the same quota as student picks.
+    digest_weekly_enabled: bool = True
     digest_cron_day: str = "mon"               # mon..sun
     digest_cron_hour: int = 6
     digest_queries_per_segment: int = 6          # local first: 2 city, 2 country, 1 Africa, 1 online
@@ -37,6 +41,8 @@ class Settings(BaseSettings):
     digest_fetch_page_images: bool = True      # read each opportunity's own page image (Open Graph)
     digest_fetch_user_agent: str = "ZigexDigestBot/1.0 (link preview)"
     mock_mode: bool = False                    # fake page images for testing
+
+    enable_docs: bool = True                   # False hides Swagger (/docs, /openapi.json)
 
 
 settings = Settings()
