@@ -5,10 +5,12 @@ from app.core import delivery, digest_agent, digest_store as store
 from dataclasses import asdict
 
 from app.core.profiles import Profile, _slug, personalized_segment
-from app.security import require_api_key
+from app.security import DIGEST_ADMIN, PICKS, require_scope
 from app.worker.digest_tasks import build_student_digest, run_weekly_digest
 
-router = APIRouter(prefix="/v1/digests", dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/v1/digests")
+admin = [Depends(require_scope(DIGEST_ADMIN))]
+picks = [Depends(require_scope(PICKS))]
 
 
 class ProfileIn(BaseModel):
@@ -43,7 +45,7 @@ class StudentRecommendationRequest(BaseModel):
     location: str | None = Field(default=None, max_length=120)
 
 
-@router.post("/run", status_code=202)
+@router.post("/run", status_code=202, dependencies=admin)
 def run(req: RunRequest):
     """Queue a digest run (same job the weekly cron triggers)."""
     task = run_weekly_digest.delay(
@@ -52,7 +54,7 @@ def run(req: RunRequest):
     return {"queued": True, "task_id": task.id, "week": digest_agent.week_id()}
 
 
-@router.post("/preview")
+@router.post("/preview", dependencies=admin)
 def preview(req: PreviewRequest):
     """Synchronous single-segment test. Nothing is saved or sent. Can take 30-90 s."""
     seg = {
@@ -67,7 +69,7 @@ def preview(req: PreviewRequest):
         raise HTTPException(502, f"Digest generation failed: {e}")
 
 
-@router.post("/student/{student_id}/recommendation", status_code=202)
+@router.post("/student/{student_id}/recommendation", status_code=202, dependencies=picks)
 def student_recommendation(student_id: str, req: StudentRecommendationRequest):
     profile = Profile(
         id=student_id,
@@ -101,7 +103,7 @@ def student_recommendation(student_id: str, req: StudentRecommendationRequest):
     return {"status": "queued", "week": week, "task_id": task.id}
 
 
-@router.get("/run-status")
+@router.get("/run-status", dependencies=admin)
 def run_status(week: str | None = None):
     week = week or digest_agent.week_id()
     s = store.run_status(week)
@@ -110,13 +112,13 @@ def run_status(week: str | None = None):
     return {"week": week, **s}
 
 
-@router.get("")
+@router.get("", dependencies=admin)
 def list_digests(week: str | None = None):
     week = week or digest_agent.week_id()
     return {"week": week, "digests": store.list_digests(week)}
 
 
-@router.get("/student/{student_id}")
+@router.get("/student/{student_id}", dependencies=picks)
 def digest_for_student(student_id: str):
     """Latest published digest for a student's segment (for the Zigex frontend)."""
     seg = store.student_segment(student_id)
@@ -127,7 +129,7 @@ def digest_for_student(student_id: str):
     return d
 
 
-@router.get("/{week}/{segment_id}")
+@router.get("/{week}/{segment_id}", dependencies=admin)
 def get_digest(week: str, segment_id: str):
     d = store.get_digest(week, segment_id)
     if not d:
@@ -135,7 +137,7 @@ def get_digest(week: str, segment_id: str):
     return d
 
 
-@router.post("/{week}/{segment_id}/publish")
+@router.post("/{week}/{segment_id}/publish", dependencies=admin)
 def publish(week: str, segment_id: str):
     """Approve a pending_review digest (or re-send a failed delivery)."""
     d = store.get_digest(week, segment_id)

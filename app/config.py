@@ -6,6 +6,8 @@ class Settings(BaseSettings):
 
     api_key: str = "change-me"
     api_keys: str = ""                         # extra accepted keys, comma-separated (key rotation)
+    student_app_api_key: str = ""              # student app: search + student picks only
+    portal_api_key: str = ""                   # company portal: documents + search only
     gemini_api_key: str = ""
 
     redis_url: str = "redis://localhost:6379/0"

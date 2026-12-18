@@ -1,3 +1,4 @@
+import re
 import shutil
 import uuid
 from pathlib import Path
@@ -7,11 +8,19 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from app.config import settings
 from app.core import vectorstore
 from app.core.status import forget_document, get_status, list_documents, register_document, reset_status, set_status
-from app.security import require_api_key
+from app.security import DOCUMENTS, require_scope
 from app.worker.tasks import ingest_document
 
-router = APIRouter(prefix="/v1/documents", dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/v1/documents", dependencies=[Depends(require_scope(DOCUMENTS))])
 ALLOWED = {".pdf", ".docx", ".pptx", ".md", ".markdown", ".txt"}
+DOC_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+
+
+def safe_doc_id(doc_id: str) -> str:
+    """The id names a folder on disk: no dots or slashes, so it can never point outside uploads."""
+    if not DOC_ID.fullmatch(doc_id):
+        raise HTTPException(422, "Invalid document_id")
+    return doc_id
 
 
 @router.post("", status_code=202)
@@ -36,15 +45,15 @@ async def upload(
     if chunk_size is not None and chunk_overlap is not None and chunk_overlap >= chunk_size:
         raise HTTPException(422, "chunk_overlap must be smaller than chunk_size")
 
-    doc_id = document_id or str(uuid.uuid4())
+    if file.size is not None and file.size > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, "File too large")      # before anything is written or replaced
+
+    doc_id = safe_doc_id(document_id) if document_id else str(uuid.uuid4())
     dest_dir = Path(settings.upload_dir) / doc_id
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / filename
     with dest.open("wb") as f:
         shutil.copyfileobj(file.file, f)
-    if dest.stat().st_size > settings.max_upload_mb * 1024 * 1024:
-        dest.unlink()
-        raise HTTPException(413, "File too large")
 
     reset_status(doc_id)
     set_status(doc_id, state="queued", department=department,
@@ -64,7 +73,7 @@ def list_cohort_documents(cohort_id: str = Query(...), department: str | None = 
 
 @router.get("/{doc_id}")
 def status(doc_id: str):
-    s = get_status(doc_id)
+    s = get_status(safe_doc_id(doc_id))
     if not s:
         raise HTTPException(404, "Not found")
     return {"document_id": doc_id, **s}
@@ -72,6 +81,7 @@ def status(doc_id: str):
 
 @router.delete("/{doc_id}")
 def delete(doc_id: str):
+    safe_doc_id(doc_id)
     vectorstore.delete_document(doc_id)
     shutil.rmtree(Path(settings.upload_dir) / doc_id, ignore_errors=True)
     forget_document(doc_id)

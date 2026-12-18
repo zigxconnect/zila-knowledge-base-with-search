@@ -2,9 +2,9 @@ from fastapi import APIRouter, Depends
 
 from app.core import embedder, vectorstore
 from app.schemas import SearchHit, SearchRequest, SearchResponse
-from app.security import require_api_key
+from app.security import SEARCH, require_scope
 
-router = APIRouter(prefix="/v1", dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/v1", dependencies=[Depends(require_scope(SEARCH))])
 
 
 @router.post("/search", response_model=SearchResponse)
